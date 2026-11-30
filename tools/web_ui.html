@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>米家温湿度计 2 · 数据采集工具</title>
+<script>
+  (function(){
+    let th;
+    try { th = localStorage.getItem('hygro-theme'); } catch(e){}
+    if (th !== 'light' && th !== 'dark') {
+      th = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+    document.documentElement.dataset.theme = th;
+  })();
+</script>
+<style>
+  :root{
+    --bg:#121a2b; --card:#172137; --line:#26324a; --ink:#e6ebf4; --ink2:#a9b3c6; --muted:#76819a;
+    --accent:#f2b84b; --ctl:#1d2840; --seg-on:#2a3754; --hover:#5d73a0;
+    --link:#8fa6cc; --bad:#ef7b5f; --ok:#52c788; --warn:#f2b84b; --log-bg:#0e1524;
+    color-scheme:dark;
+  }
+  :root[data-theme="light"]{
+    --bg:#f2f4f8; --card:#ffffff; --line:#dfe4ec; --ink:#1b2333; --ink2:#4a5568; --muted:#7a8599;
+    --accent:#d4900f; --ctl:#f4f6fa; --seg-on:#e2e8f2; --hover:#9aa8c4;
+    --link:#3466c2; --bad:#d4502f; --ok:#1e9456; --warn:#b77908; --log-bg:#f7f9fc;
+    color-scheme:light;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;
+    line-height:1.5;
+  }
+  .wrap{max-width:1240px; margin:0 auto; padding:24px 20px 60px}
+  header{display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap}
+  header h1{margin:0 0 4px; font-size:22px; font-weight:700; display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  header p{margin:0; color:var(--ink2); font-size:13px}
+  .top-actions{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+
+  .gh{
+    display:inline-flex; align-items:center; gap:6px; color:var(--ink2); text-decoration:none;
+    font-size:13px; border:1px solid var(--line); border-radius:8px; padding:6px 12px;
+    background:transparent; cursor:pointer; font-family:inherit; white-space:nowrap;
+  }
+  .gh:hover{color:var(--ink); border-color:var(--hover)}
+
+  .badge{
+    display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600;
+    padding:3px 10px; border-radius:999px; border:1px solid var(--line); background:var(--ctl); color:var(--ink2);
+  }
+  .badge .dot{width:7px; height:7px; border-radius:50%; background:var(--muted)}
+  .badge.running{border-color:rgba(242,184,75,.45); color:var(--warn)}
+  .badge.running .dot{background:var(--warn); animation:pulse 1.2s infinite}
+  .badge.done{border-color:rgba(82,199,136,.45); color:var(--ok)}
+  .badge.done .dot{background:var(--ok)}
+  .badge.error{border-color:rgba(239,123,95,.5); color:var(--bad)}
+  .badge.error .dot{background:var(--bad)}
+  @keyframes pulse{0%,100%{opacity:1} 50%{opacity:.3}}
+
+  .banner{
+    margin-top:16px; padding:12px 16px; border-radius:10px; font-size:13px;
+    border:1px solid rgba(239,123,95,.45); background:rgba(239,123,95,.08); color:var(--ink);
+  }
+  .banner.ok{border-color:rgba(82,199,136,.45); background:rgba(82,199,136,.08)}
+  .banner code{
+    background:var(--ctl); padding:2px 6px; border-radius:5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px;
+  }
+
+  .grid{display:grid; grid-template-columns:minmax(0, 1.05fr) minmax(0, 1fr); gap:18px; margin-top:18px; align-items:start}
+  @media (max-width:960px){ .grid{grid-template-columns:1fr} }
+
+  .col{display:flex; flex-direction:column; gap:18px; min-width:0}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px}
+  .card-head{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px}
+  .card-head h2{margin:0; font-size:16px; font-weight:700}
+
+  .seg{display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; flex-wrap:wrap}
+  .seg button{
+    background:transparent; color:var(--ink2); border:0; padding:6px 12px;
+    font-size:13px; cursor:pointer; font-family:inherit;
+  }
+  .seg button + button{border-left:1px solid var(--line)}
+  .seg button.on{background:var(--seg-on); color:var(--ink); font-weight:600}
+
+  .row{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .row + .row{margin-top:10px}
+  .field{display:flex; flex-direction:column; gap:4px; min-width:0}
+  .field label{font-size:12px; color:var(--ink2); display:flex; justify-content:space-between; gap:6px}
+  .field label small{color:var(--muted); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px}
+
+  input[type="text"], input[type="number"]{
+    background:var(--ctl); color:var(--ink); border:1px solid var(--line); border-radius:8px;
+    padding:7px 10px; font-size:13px; font-family:inherit; width:100%; outline:none;
+  }
+  input[type="text"]:focus, input[type="number"]:focus{border-color:var(--hover)}
+  input:disabled{opacity:.55; cursor:not-allowed}
+
+  .check{display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--ink2); cursor:pointer; user-select:none}
+  .check input{accent-color:var(--link); margin:0; cursor:pointer}
+
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    background:var(--ctl); color:var(--ink); border:1px solid var(--line); border-radius:8px;
+    padding:7px 14px; font-size:13px; font-weight:500; cursor:pointer; font-family:inherit;
+    transition:border-color .12s, background .12s, opacity .12s;
+  }
+  .btn:hover:not(:disabled){border-color:var(--hover)}
+  .btn:disabled{opacity:.45; cursor:not-allowed}
+  .btn.primary{background:var(--accent); color:#1b1608; border-color:transparent; font-weight:700}
+  .btn.primary:hover:not(:disabled){filter:brightness(1.06)}
+  .btn.danger{border-color:rgba(239,123,95,.55); color:var(--bad)}
+  .btn.danger:hover:not(:disabled){background:rgba(239,123,95,.12)}
+  .btn.sm{padding:4px 10px; font-size:12px}
+
+  .chips{display:flex; gap:6px; flex-wrap:wrap; margin-top:6px}
+  .chip{
+    background:var(--ctl); color:var(--ink2); border:1px solid var(--line); border-radius:6px;
+    padding:3px 9px; font-size:12px; cursor:pointer; font-family:inherit;
+  }
+  .chip:hover{border-color:var(--hover); color:var(--ink)}
+
+  .dev-list{
+    margin-top:10px; border:1px solid var(--line); border-radius:8px; overflow:hidden;
+    max-height:220px; overflow-y:auto;
+  }
+  .dev-empty{padding:18px 12px; text-align:center; color:var(--muted); font-size:13px}
+  .dev-item{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:9px 12px; cursor:pointer; border-bottom:1px solid var(--line); transition:background .1s;
+  }
+  .dev-item:last-child{border-bottom:0}
+  .dev-item:hover{background:rgba(128,150,200,.07)}
+  .dev-item.selected{background:rgba(242,184,75,.12)}
+  .dev-name{font-size:13px; font-weight:600; color:var(--ink)}
+  .dev-addr{font-size:12px; color:var(--muted); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; word-break:break-all}
+  .dev-rssi{font-size:12px; color:var(--ink2); white-space:nowrap}
+
+  .params-grid{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px 12px; margin-top:10px}
+  @media (max-width:560px){ .params-grid{grid-template-columns:1fr} }
+
+  .divider{height:1px; background:var(--line); margin:14px 0}
+  .hint{font-size:12px; color:var(--muted); margin-top:6px; line-height:1.5}
+
+  .stats{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px}
+  .stat{border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--ctl)}
+  .stat .k{font-size:12px; color:var(--muted)}
+  .stat .v{font-size:19px; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums}
+  .stat .v small{font-size:12px; font-weight:400; color:var(--ink2); margin-left:4px}
+
+  .prog-wrap{margin-top:12px}
+  .prog-meta{display:flex; justify-content:space-between; font-size:12px; color:var(--ink2); margin-bottom:6px; gap:8px; flex-wrap:wrap}
+  .prog-bar{height:10px; background:var(--ctl); border:1px solid var(--line); border-radius:999px; overflow:hidden}
+  .prog-fill{height:100%; width:0%; background:var(--accent); transition:width .25s ease}
+  .prog-fill.done{background:var(--ok)}
+
+  .log-box{
+    background:var(--log-bg); border:1px solid var(--line); border-radius:8px;
+    padding:10px 12px; height:240px; overflow-y:auto;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:1.6;
+  }
+  .log-line{white-space:pre-wrap; word-break:break-word}
+  .log-time{color:var(--muted); margin-right:8px}
+  .log-info{color:var(--ink)}
+  .log-warn{color:var(--warn)}
+  .log-error{color:var(--bad)}
+  .log-success{color:var(--ok)}
+
+  .table-wrap{
+    border:1px solid var(--line); border-radius:8px; overflow:auto; max-height:280px; margin-top:8px;
+  }
+  table{width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums}
+  th, td{padding:7px 10px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap}
+  th:first-child, td:first-child{text-align:left}
+  th{position:sticky; top:0; background:var(--ctl); color:var(--ink2); font-weight:600}
+  tr:last-child td{border-bottom:0}
+  .toast{
+    position:fixed; right:20px; bottom:20px; z-index:99;
+    background:var(--card); color:var(--ink); border:1px solid var(--line);
+    border-radius:10px; padding:10px 14px; font-size:13px; box-shadow:0 8px 24px rgba(0,0,0,.28);
+    max-width:360px;
+  }
+  .toast.error{border-color:var(--bad); color:var(--bad)}
+  .toast.ok{border-color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>
+        米家温湿度计 2 · 数据采集工具
+        <span class="badge" id="status-badge"><i class="dot"></i><span id="status-text">连接中…</span></span>
+      </h1>
+      <p>可视化配置 <code>tools/mijia_history.py</code> 蓝牙参数，直连 LYWSD03MMC（原厂固件）读取并保存每小时历史记录</p>
+    </div>
+    <div class="top-actions">
+      <button class="gh" id="theme-btn" type="button" title="切换浅色 / 深色模式"></button>
+      <a class="gh" href="/index.html" target="_blank" rel="noopener">打开历史图表页 ↗</a>
+    </div>
+  </header>
+
+  <div class="banner" id="bleak-banner" hidden>
+    <strong>未检测到 bleak 蓝牙库：</strong>请在当前 Python 环境中运行 <code>pip install bleak</code> 后重启 <code>tools/web_ui.py</code>。
+  </div>
+
+  <div class="grid">
+    <!-- 左列：设备与参数配置 -->
+    <div class="col">
+      <!-- 卡片 1：设备扫描与目标选择 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>1. 设备扫描与目标</h2>
+          <div class="seg" id="addr-mode">
+            <button type="button" data-mode="scan" class="on">扫描选择</button>
+            <button type="button" data-mode="auto">自动 (auto)</button>
+            <button type="button" data-mode="manual">手动地址</button>
+          </div>
+        </div>
+
+        <div id="scan-panel">
+          <div class="row">
+            <button class="btn" id="btn-scan" type="button">扫描附近设备</button>
+            <button class="btn danger sm" id="btn-stop-scan" type="button" hidden>停止扫描</button>
+            <label class="check">
+              <input type="checkbox" id="only-mijia" checked>
+              仅显示米家温湿度计（LYWSD03 / ATC / MJ_HT）
+            </label>
+          </div>
+          <div class="dev-list" id="dev-list">
+            <div class="dev-empty">尚未扫描。点击“扫描附近设备”查找传感器。</div>
+          </div>
+        </div>
+
+        <div id="auto-panel" hidden>
+          <div class="hint" style="margin-top:0">
+            将使用 <code>auto</code> 模式，自动连接扫描到的第一台名称以 <code>LYWSD03</code> 开头的温湿度计。
+          </div>
+        </div>
+
+        <div id="manual-panel" hidden>
+          <div class="field">
+            <label for="manual-address">设备地址 <small>macOS 填 UUID / Windows·Linux 填 MAC</small></label>
+            <input type="text" id="manual-address" placeholder="例如 A4:C1:38:XX:XX:XX 或 XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX">
+          </div>
+        </div>
+
+        <div class="hint">
+          提示：连接前请关闭手机上的米家 App（或关闭手机蓝牙），设备同一时间仅允许一个连接；不要拔电池，否则历史记录会丢失。
+        </div>
+      </section>
+
+      <!-- 卡片 2：读取与参数设置 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>2. 读取范围、存储与参数</h2>
+          <button class="btn sm" id="btn-reset-params" type="button">恢复默认参数</button>
+        </div>
+
+        <div class="row" style="justify-content:space-between">
+          <div class="seg" id="range-mode">
+            <button type="button" data-range="all" class="on">读取全部历史</button>
+            <button type="button" data-range="last">仅读最近 N 小时</button>
+          </div>
+          <div class="field" id="last-wrap" style="width:150px" hidden>
+            <input type="number" id="param-last" min="1" max="100000" step="1" value="48" placeholder="小时数">
+          </div>
+        </div>
+        <div class="chips" id="last-presets" hidden>
+          <button type="button" class="chip" data-hours="24">最近 24 小时</button>
+          <button type="button" class="chip" data-hours="48">最近 48 小时</button>
+          <button type="button" class="chip" data-hours="168">最近 7 天 (168h)</button>
+          <button type="button" class="chip" data-hours="720">最近 30 天 (720h)</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="field">
+          <label for="param-output">本地 CSV 保存路径 <small>相对路径基于项目根目录</small></label>
+          <input type="text" id="param-output" value="data/history.csv">
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="check">
+            <input type="checkbox" id="param-auto-save" checked>
+            读取完成或手动停止后自动保存到上述路径
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div style="font-size:13px;font-weight:600;color:var(--ink2)">连接与续传时间参数</div>
+        <div class="params-grid">
+          <div class="field">
+            <label for="p-scan">扫描时长（秒） <small>SCAN_SECONDS</small></label>
+            <input type="number" id="p-scan" min="2" max="120" step="1">
+          </div>
+          <div class="field">
+            <label for="p-find">单次查找时长（秒） <small>FIND_SECONDS</small></label>
+            <input type="number" id="p-find" min="3" max="180" step="1">
+          </div>
+          <div class="field">
+            <label for="p-tries">查找设备次数 <small>FIND_TRIES</small></label>
+            <input type="number" id="p-tries" min="1" max="20" step="1">
+          </div>
+          <div class="field">
+            <label for="p-conn">连接超时（秒） <small>CONNECT_TIMEOUT</small></label>
+            <input type="number" id="p-conn" min="5" max="180" step="1">
+          </div>
+          <div class="field">
+            <label for="p-idle">卡住判定（秒） <small>IDLE_SECONDS</small></label>
+            <input type="number" id="p-idle" min="5" max="300" step="1">
+          </div>
+          <div class="field">
+            <label for="p-delay">续传等待（秒） <small>RETRY_DELAY</small></label>
+            <input type="number" id="p-delay" min="0.5" max="60" step="0.5">
+          </div>
+          <div class="field">
+            <label for="p-retries">最大续传次数 <small>RETRIES</small></label>
+            <input type="number" id="p-retries" min="0" max="100" step="1">
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="row">
+          <button class="btn primary" id="btn-start" type="button">开始读取历史</button>
+          <button class="btn danger" id="btn-stop" type="button" disabled>停止并保存</button>
+          <button class="btn" id="btn-save" type="button" disabled>保存到本地路径</button>
+          <button class="btn" id="btn-download" type="button" disabled>下载 CSV</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 右列：进度、日志与数据预览 -->
+    <div class="col">
+      <!-- 卡片 3：实时进度 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>3. 实时进度</h2>
+          <span id="target-label" style="font-size:12px;color:var(--muted)">未连接设备</span>
+        </div>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="k">设备累计 / 当前存储</div>
+            <div class="v" id="st-device">—</div>
+          </div>
+          <div class="stat">
+            <div class="k">本次已接收 / 预期</div>
+            <div class="v" id="st-progress">0 <small>/ 0</small></div>
+          </div>
+          <div class="stat">
+            <div class="k">续传次数</div>
+            <div class="v" id="st-attempt">0 <small>/ 10</small></div>
+          </div>
+          <div class="stat">
+            <div class="k">无新数据等待</div>
+            <div class="v" id="st-idle">0 <small>秒</small></div>
+          </div>
+        </div>
+
+        <div class="prog-wrap">
+          <div class="prog-meta">
+            <span id="prog-desc">等待开始任务</span>
+            <span id="prog-pct">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="prog-fill"></div></div>
+        </div>
+
+        <div class="banner ok" id="saved-banner" hidden>
+          <div id="saved-text"></div>
+        </div>
+      </section>
+
+      <!-- 卡片 4：运行日志 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>4. 运行日志</h2>
+          <div class="row">
+            <label class="check" style="font-size:12px">
+              <input type="checkbox" id="log-autoscroll" checked> 自动滚动
+            </label>
+            <button class="btn sm" id="btn-clear-logs" type="button">清空</button>
+          </div>
+        </div>
+        <div class="log-box" id="log-box"></div>
+      </section>
+
+      <!-- 卡片 5：数据预览 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>5. 已读取数据预览</h2>
+          <span id="preview-meta" style="font-size:12px;color:var(--muted)">暂无数据</span>
+        </div>
+        <div id="preview-empty" class="dev-empty" style="border:1px solid var(--line);border-radius:8px">
+          读取到历史记录后将在此显示时间范围与数据样例。
+        </div>
+        <div class="table-wrap" id="preview-wrap" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th>时间(小时结束)</th>
+                <th>最低温度℃</th>
+                <th>最低湿度%</th>
+                <th>最高温度℃</th>
+                <th>最高湿度%</th>
+              </tr>
+            </thead>
+            <tbody id="preview-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- 主题切换（与 index.html 同步 hygro-theme） ----------
+  const themeBtn = $('theme-btn');
+  function renderThemeBtn() {
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    themeBtn.textContent = isDark ? '☀️ 浅色模式' : '🌙 深色模式';
+  }
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('hygro-theme', next); } catch(e){}
+    renderThemeBtn();
+  });
+  renderThemeBtn();
+
+  // ---------- 状态 ----------
+  const STATE_LABELS = {
+    idle: ['空闲', ''],
+    scanning: ['扫描中', 'running'],
+    searching: ['查找设备', 'running'],
+    connecting: ['连接中', 'running'],
+    fetching: ['读取中', 'running'],
+    retrying: ['等待续传', 'running'],
+    stopping: ['正在停止', 'running'],
+    done: ['已完成', 'done'],
+    error: ['出错', 'error'],
+  };
+
+  let defaults = {
+    scan_seconds: 20, find_seconds: 30, find_tries: 3,
+    connect_timeout: 60, idle_seconds: 40, retry_delay: 4, retries: 10
+  };
+  let bleakAvailable = true;
+  let addrMode = 'scan';       // scan | auto | manual
+  let rangeMode = 'all';       // all | last
+  let selectedAddress = '';
+  let currentState = 'idle';
+  let activeTask = null;
+  let previewCount = 0;
+
+  let toastTimer = null;
+  function showToast(msg, kind = '') {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = 'toast' + (kind ? ' ' + kind : '');
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 3500);
+  }
+
+  function applyDefaults(d) {
+    $('p-scan').value = d.scan_seconds;
+    $('p-find').value = d.find_seconds;
+    $('p-tries').value = d.find_tries;
+    $('p-conn').value = d.connect_timeout;
+    $('p-idle').value = d.idle_seconds;
+    $('p-delay').value = d.retry_delay;
+    $('p-retries').value = d.retries;
+  }
+
+  // ---------- 分段按钮切换 ----------
+  $('addr-mode').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-mode]');
+    if (!btn) return;
+    addrMode = btn.dataset.mode;
+    for (const b of $('addr-mode').querySelectorAll('button')) {
+      b.classList.toggle('on', b.dataset.mode === addrMode);
+    }
+    $('scan-panel').hidden = addrMode !== 'scan';
+    $('auto-panel').hidden = addrMode !== 'auto';
+    $('manual-panel').hidden = addrMode !== 'manual';
+  });
+
+  $('range-mode').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-range]');
+    if (!btn) return;
+    rangeMode = btn.dataset.range;
+    for (const b of $('range-mode').querySelectorAll('button')) {
+      b.classList.toggle('on', b.dataset.range === rangeMode);
+    }
+    $('last-wrap').hidden = rangeMode !== 'last';
+    $('last-presets').hidden = rangeMode !== 'last';
+  });
+
+  $('last-presets').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-hours]');
+    if (!btn) return;
+    $('param-last').value = btn.dataset.hours;
+  });
+
+  $('btn-reset-params').addEventListener('click', () => {
+    applyDefaults(defaults);
+    showToast('已恢复脚本默认参数', 'ok');
+  });
+
+  // ---------- 渲染函数 ----------
+  function renderStatus(state, task) {
+    currentState = state || 'idle';
+    activeTask = task || null;
+    const [label, cls] = STATE_LABELS[currentState] || [currentState, ''];
+    $('status-text').textContent = label;
+    $('status-badge').className = 'badge' + (cls ? ' ' + cls : '');
+
+    const busy = activeTask !== null;
+    $('btn-scan').disabled = !bleakAvailable || busy;
+    $('btn-stop-scan').hidden = activeTask !== 'scan';
+    $('btn-start').disabled = !bleakAvailable || busy;
+    $('btn-stop').disabled = activeTask !== 'fetch';
+    $('btn-save').disabled = previewCount === 0;
+    $('btn-download').disabled = previewCount === 0;
+  }
+
+  function renderDevices(devices) {
+    const list = $('dev-list');
+    if (!devices || devices.length === 0) {
+      list.innerHTML = '<div class="dev-empty">未发现符合条件的蓝牙设备。请靠近传感器并关闭手机米家 App 后重试。</div>';
+      return;
+    }
+    if (!selectedAddress || !devices.some(d => d.address === selectedAddress)) {
+      selectedAddress = devices[0].address;
+    }
+    list.innerHTML = '';
+    for (const d of devices) {
+      const item = document.createElement('div');
+      item.className = 'dev-item' + (d.address === selectedAddress ? ' selected' : '');
+      item.innerHTML = `
+        <div style="min-width:0">
+          <div class="dev-name">${escapeHtml(d.name || '(未命名)')}</div>
+          <div class="dev-addr">${escapeHtml(d.address)}</div>
+        </div>
+        <div class="dev-rssi">${d.rssi !== null && d.rssi !== undefined ? d.rssi + ' dBm' : ''}</div>
+      `;
+      item.addEventListener('click', () => {
+        selectedAddress = d.address;
+        renderDevices(devices);
+      });
+      list.appendChild(item);
+    }
+  }
+
+  function renderDeviceInfo(info) {
+    if (!info) {
+      $('target-label').textContent = '未连接设备';
+      $('st-device').textContent = '—';
+      return;
+    }
+    $('target-label').textContent = `${info.name || 'LYWSD03MMC'} (${info.address})`;
+    $('st-device').innerHTML = `${info.total} <small>/ ${info.current}</small>`;
+  }
+
+  function renderProgress(p) {
+    if (!p) return;
+    const rec = p.received || 0;
+    const exp = p.expected || 0;
+    const pct = exp > 0 ? Math.min(100, Math.round((rec / exp) * 100)) : 0;
+
+    $('st-progress').innerHTML = `${rec} <small>/ ${exp}</small>`;
+    $('st-attempt').innerHTML = `${p.attempt || 0} <small>/ ${p.max_retries ?? defaults.retries}</small>`;
+    $('st-idle').innerHTML = `${Number(p.idle_wait || 0).toFixed(0)} <small>秒</small>`;
+    $('prog-pct').textContent = `${pct}%`;
+    const fill = $('prog-fill');
+    fill.style.width = `${pct}%`;
+    fill.classList.toggle('done', currentState === 'done' || (exp > 0 && rec >= exp));
+
+    if (activeTask === 'fetch') {
+      const waitTip = (p.idle_wait || 0) > 5 ? `（已 ${Math.round(p.idle_wait)} 秒无新数据）` : '';
+      $('prog-desc').textContent = exp > 0 ? `正在接收历史记录 ${rec}/${exp}${waitTip}` : '正在准备连接设备……';
+    } else if (currentState === 'done') {
+      $('prog-desc').textContent = `读取完成，共接收 ${rec} 条记录`;
+    } else if (rec > 0) {
+      $('prog-desc').textContent = `已缓存 ${rec} 条记录`;
+    } else {
+      $('prog-desc').textContent = '等待开始任务';
+    }
+  }
+
+  function renderSaved(info) {
+    const banner = $('saved-banner');
+    if (!info) {
+      banner.hidden = true;
+      return;
+    }
+    banner.hidden = false;
+    $('saved-text').innerHTML =
+      `已保存 <strong>${info.count}</strong> 条到 <code>${escapeHtml(info.display_path || info.path)}</code>` +
+      `（${escapeHtml(info.first_time)} ~ ${escapeHtml(info.last_time)}）。` +
+      ` <a href="/index.html" target="_blank" rel="noopener" style="color:var(--link)">去图表页查看 ↗</a>`;
+  }
+
+  function appendLog(entry) {
+    const box = $('log-box');
+    const div = document.createElement('div');
+    div.className = 'log-line log-' + (entry.level || 'info');
+    div.innerHTML = `<span class="log-time">[${escapeHtml(entry.time || '')}]</span>${escapeHtml(entry.message || '')}`;
+    box.appendChild(div);
+    if ($('log-autoscroll').checked) {
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  function renderLogs(logs) {
+    const box = $('log-box');
+    box.innerHTML = '';
+    for (const entry of (logs || [])) appendLog(entry);
+  }
+
+  function renderPreview(preview) {
+    previewCount = (preview && preview.count) || 0;
+    $('btn-save').disabled = previewCount === 0;
+    $('btn-download').disabled = previewCount === 0;
+
+    if (!preview || previewCount === 0) {
+      $('preview-meta').textContent = '暂无数据';
+      $('preview-empty').hidden = false;
+      $('preview-wrap').hidden = true;
+      return;
+    }
+
+    const truncNote = preview.truncated ? `（仅展示首尾各 ${preview.rows.length / 2} 条）` : '';
+    $('preview-meta').textContent = `共 ${preview.count} 条 · ${preview.first_time} ~ ${preview.last_time}${truncNote}`;
+    $('preview-empty').hidden = true;
+    $('preview-wrap').hidden = false;
+
+    const tbody = $('preview-tbody');
+    tbody.innerHTML = '';
+    const half = preview.truncated ? Math.floor(preview.rows.length / 2) : -1;
+    preview.rows.forEach((r, i) => {
+      if (i === half) {
+        const sep = document.createElement('tr');
+        sep.innerHTML = `<td colspan="5" style="text-align:center;color:var(--muted)">…… 中间省略 ${preview.count - preview.rows.length} 条 ……</td>`;
+        tbody.appendChild(sep);
+      }
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${escapeHtml(r.time)}</td>
+        <td>${Number(r.tmin).toFixed(1)}</td>
+        <td>${r.hmin}</td>
+        <td>${Number(r.tmax).toFixed(1)}</td>
+        <td>${r.hmax}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  // ---------- API 调用 ----------
+  async function apiPost(url, payload = {}) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `请求失败（HTTP ${res.status}）`);
+    }
+    return data;
+  }
+
+  $('btn-scan').addEventListener('click', async () => {
+    try {
+      await apiPost('/api/scan', {
+        scan_seconds: $('p-scan').value,
+        only_mijia: $('only-mijia').checked,
+      });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btn-stop-scan').addEventListener('click', async () => {
+    try { await apiPost('/api/stop'); } catch (err) { showToast(err.message, 'error'); }
+  });
+
+  $('btn-start').addEventListener('click', async () => {
+    let address = '';
+    if (addrMode === 'auto') address = 'auto';
+    else if (addrMode === 'manual') address = $('manual-address').value.trim();
+    else address = selectedAddress;
+
+    if (!address) {
+      showToast('请先扫描并选择设备，或切换到 auto / 手动地址模式', 'error');
+      return;
+    }
+
+    try {
+      await apiPost('/api/fetch', {
+        address,
+        last: rangeMode === 'last' ? $('param-last').value : null,
+        output: $('param-output').value.trim() || 'data/history.csv',
+        auto_save: $('param-auto-save').checked,
+        scan_seconds: $('p-scan').value,
+        find_seconds: $('p-find').value,
+        find_tries: $('p-tries').value,
+        connect_timeout: $('p-conn').value,
+        idle_seconds: $('p-idle').value,
+        retry_delay: $('p-delay').value,
+        retries: $('p-retries').value,
+      });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btn-stop').addEventListener('click', async () => {
+    try {
+      await apiPost('/api/stop');
+      showToast('已发送停止请求，将保留已收到的数据', 'ok');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btn-save').addEventListener('click', async () => {
+    try {
+      const out = $('param-output').value.trim() || 'data/history.csv';
+      const data = await apiPost('/api/save', { output: out });
+      showToast(`已保存 ${data.saved.count} 条到 ${data.saved.display_path}`, 'ok');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  function defaultDownloadFilename() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `history-${y}${m}${d}.csv`;
+  }
+
+  $('btn-download').addEventListener('click', () => {
+    const name = defaultDownloadFilename();
+    window.location.href = `/api/download?filename=${encodeURIComponent(name)}`;
+  });
+
+  $('btn-clear-logs').addEventListener('click', async () => {
+    try { await apiPost('/api/logs/clear'); } catch (err) {}
+  });
+
+  // ---------- SSE 实时连接 ----------
+  function applySnapshot(snap) {
+    bleakAvailable = !!snap.bleak_available;
+    $('bleak-banner').hidden = bleakAvailable;
+    if (snap.defaults) {
+      defaults = snap.defaults;
+      if (!$('p-scan').value) applyDefaults(defaults);
+    }
+    if (snap.default_output && !$('param-output').value) {
+      $('param-output').value = snap.default_output;
+    }
+    renderStatus(snap.state, snap.active_task);
+    if (snap.devices && snap.devices.length > 0) renderDevices(snap.devices);
+    renderDeviceInfo(snap.device_info);
+    renderProgress(snap.progress);
+    renderLogs(snap.logs);
+    renderSaved(snap.last_saved);
+    renderPreview(snap.preview);
+  }
+
+  function connectSSE() {
+    const es = new EventSource('/api/events');
+    es.addEventListener('snapshot', (e) => applySnapshot(JSON.parse(e.data)));
+    es.addEventListener('status', (e) => {
+      const d = JSON.parse(e.data);
+      renderStatus(d.state, d.active_task);
+    });
+    es.addEventListener('devices', (e) => {
+      const d = JSON.parse(e.data);
+      renderDevices(d.devices || []);
+    });
+    es.addEventListener('device_info', (e) => renderDeviceInfo(JSON.parse(e.data)));
+    es.addEventListener('progress', (e) => renderProgress(JSON.parse(e.data)));
+    es.addEventListener('log', (e) => appendLog(JSON.parse(e.data)));
+    es.addEventListener('logs_cleared', () => { $('log-box').innerHTML = ''; });
+    es.addEventListener('saved', (e) => renderSaved(JSON.parse(e.data)));
+    es.addEventListener('preview', (e) => renderPreview(JSON.parse(e.data)));
+    es.onerror = () => {
+      $('status-text').textContent = '重连服务中…';
+    };
+  }
+
+  connectSSE();
+})();
+</script>
+</body>
+</html>

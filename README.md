@@ -53,6 +53,7 @@
 - `data/cities.js`：中国大陆地级行政区坐标，用于日出日落计算
 - `data/history.csv`：原始数据，每行一小时：`时间, 最低温度℃, 最低湿度%, 最高温度℃, 最高湿度%`
 - `tools/mijia_history.py`：从温湿度计读出历史数据、导出为上面格式 CSV 的脚本
+- `tools/web_ui.py` / `tools/web_ui.html`：上述脚本的本地可视化网页 UI（无需额外依赖）
 
 ## 更新数据
 
@@ -85,6 +86,23 @@ python tools/mijia_history.py auto -o data/history.csv
 `<地址>`：macOS 上填 `scan` 显示的 UUID（形如 `XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX`）；Windows / Linux 上填 MAC 地址（形如 `A4:C1:38:XX:XX:XX`）。
 
 可选参数：`--idle` 多少秒收不到新数据算卡住（默认 40），`--retries` 最多续传次数（默认 10）。扫描、连接等其余时间参数集中在脚本开头，可直接修改。
+
+### 网页可视化 UI：`tools/web_ui.py`
+
+如果不想记命令行参数，可以直接启动本地网页 UI，在浏览器中完成扫描、调参、连接、实时查看进度与保存 CSV（复用 `bleak`，**无需额外安装其他依赖**）：
+
+```bash
+python tools/web_ui.py
+# 默认监听 http://127.0.0.1:8765/ 并自动打开浏览器
+# 如需自定义端口或不自动打开浏览器：
+python tools/web_ui.py --port 8765 --no-browser
+```
+
+网页 UI 支持：
+- 扫描附近设备并点选连接，或使用 `auto` / 手动输入地址
+- 可视化调节全部时间与续传参数（`SCAN_SECONDS`、`FIND_SECONDS`、`FIND_TRIES`、`CONNECT_TIMEOUT`、`IDLE_SECONDS`、`RETRY_DELAY`、`RETRIES`）以及 `--last` 读取范围
+- 实时进度条、运行日志、随时“停止并保存”保留已收数据
+- 自动或手动保存到 `data/history.csv`，或通过浏览器下载 CSV（默认文件名为 `history-yyyymmdd.csv`，例如 `history-20261031.csv`，防止覆盖旧文件），并可直接点击右上角跳转到本地 `index.html` 图表页查看更新结果
 
 ### 实现原理
 
