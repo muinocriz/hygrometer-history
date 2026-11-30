@@ -282,16 +282,47 @@ function band(bands, v){ return bands.find(b => v < b.max); }
 
 // 解析一个文件的文本，返回原始行（未按小时合并）
 const DATE_RE = /^\s*"?(\d{4})[-\/.年](\d{1,2})[-\/.月](\d{1,2})日?\s*[T ]?\s*(\d{1,2}):(\d{2})/;
+const SHORT_DATE_RE = /^\s*"?(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2})\s*[T ]?\s*(\d{1,2}):(\d{2})/;
+function inferShortDateOrder(lines, split){
+  const samples = [];
+  for (const line of lines){
+    const m = split(line)[0].match(SHORT_DATE_RE);
+    if (m) samples.push([+m[1], +m[2], +m[3]]);
+  }
+  if (!samples.length) return 'dmy';
+  const aGt12 = samples.some(([a]) => a > 12);
+  const bGt12 = samples.some(([,b]) => b > 12);
+  const cGt12 = samples.some(([,,c]) => c > 12);
+  if (aGt12 && cGt12 && !bGt12){
+    const aUniq = new Set(samples.map(s => s[0])).size;
+    const cUniq = new Set(samples.map(s => s[2])).size;
+    return aUniq <= cUniq ? 'ymd' : 'dmy';
+  }
+  if (bGt12 && !aGt12) return 'mdy';
+  if (aGt12 && !bGt12) return 'dmy';
+  const uniq = [0,1,2].map(i => new Set(samples.map(s => s[i])).size);
+  if (uniq[2] <= uniq[0] && uniq[2] <= uniq[1]) return uniq[0] >= uniq[1] ? 'dmy' : 'mdy';
+  return 'ymd';
+}
 function parseCSV(text){
   const rows = []; let skipped = 0;
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   // 默认列序：时间, 最低温度, 最低湿度, 最高温度, 最高湿度；有表头时按列名识别
   let col = {tmin:1, hmin:2, tmax:3, hmax:4};
   const split = l => l.split(/[,\t;]/).map(s => s.trim().replace(/^"|"$/g, ''));
+  const shortOrder = inferShortDateOrder(lines, split);
   for (const line of lines){
     const p = split(line);
-    const m = p[0].match(DATE_RE);
-    if (!m){
+    let m = p[0].match(DATE_RE);
+    let y, mo, d, h;
+    if (m){
+      y = +m[1]; mo = +m[2]; d = +m[3]; h = +m[4];
+    } else if ((m = p[0].match(SHORT_DATE_RE))){
+      const a = +m[1], b = +m[2], c = +m[3]; h = +m[4];
+      if (shortOrder === 'ymd'){ y = 2000 + a; mo = b; d = c; }
+      else if (shortOrder === 'mdy'){ y = 2000 + c; mo = a; d = b; }
+      else { y = 2000 + c; mo = b; d = a; }
+    } else {
       const idx = kw => p.findIndex(s => kw.every(k => s.includes(k)));
       const c = {tmin:idx(['最低','温']), hmin:idx(['最低','湿']), tmax:idx(['最高','温']), hmax:idx(['最高','湿'])};
       if (Object.values(c).every(i => i > 0)) col = c;
@@ -303,7 +334,6 @@ function parseCSV(text){
       continue;
     }
     const tmin=parseFloat(p[col.tmin]), hmin=parseFloat(p[col.hmin]), tmax=parseFloat(p[col.tmax]), hmax=parseFloat(p[col.hmax]);
-    const y=+m[1], mo=+m[2], d=+m[3], h=+m[4];
     if ([tmin,hmin,tmax,hmax].some(isNaN) || mo<1 || mo>12 || d<1 || d>31 || h>23){ skipped++; continue; }
     rows.push({date:`${y}-${pad(mo)}-${pad(d)}`, y, m:mo, d, h, tmin, tmax, hmin, hmax});
   }
