@@ -207,7 +207,7 @@ python tools/web_ui.py --port 8765 --no-browser
 
 ## 本地预览
 
-页面通过 `fetch` 读取 CSV，不能直接双击打开，需要起一个本地服务：
+页面通过 `fetch` 读取 CSV，不能直接双击打开，需要起一个本地服务（完整启动服务器、网页操作、蓝牙连接与 GitHub Pages 发布步骤见 [DEPLOY.md](DEPLOY.md)）：
 
 ```bash
 python -m http.server
